@@ -1,0 +1,485 @@
+/* Checklist Segurança Privada – aplicativo web (sem servidor, sem coleta de dados) */
+(function () {
+  'use strict';
+  const D = window.DADOS;
+  const app = document.getElementById('app');
+  const VIS_EXP = { 'Documentos': 'o que apresentar', 'Fiscalização': 'o que a PF verifica', 'Processo': 'passo a passo, prazos e responsáveis' };
+
+  // ---------- utilidades ----------
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const norm = s => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const semCol = s => String(s).replace(/\s*\[[^\]]*\]\s*$/, '');
+  const colch = s => { const m = String(s).match(/\[([^\]]*)\]\s*$/); return m ? m[1] : ''; };
+  const el = (html) => { const t = document.createElement('template'); t.innerHTML = html.trim(); return t.content; };
+
+  // sinônimos (mesmos grupos da planilha)
+  const SIN = [
+    ['cnv', 'carteira nacional de vigilante', 'carteira de vigilante'],
+    ['ampo', 'menor potencial ofensivo', 'nao letal', 'arma de choque', 'espargidor', 'taser'],
+    ['colete', 'balistic'],
+    ['carro-forte', 'carro forte', 'blindad', 'veiculo especial'],
+    ['reciclagem', 'atualizacao'],
+    ['extensao', 'aperfeicoamento'],
+    ['cftv', 'camera', 'imagens'],
+    ['transporte de valores', 'transporte de numerario', 'carro-forte'],
+    ['clandestin', 'irregular', 'sem autorizacao'],
+    ['multa', 'penalidade', 'infracao', 'auto de infracao', 'aci'],
+    ['cng', 'carteira nacional de gestor'],
+    ['instituicao financeira', 'banco', 'agencia bancaria', 'cooperativa de credito'],
+    ['cao', 'caes', 'k9', 'cachorro'],
+    ['rastreamento', 'gps', 'rastreador'],
+    ['matricula', 'inscricao'],
+    ['psicolog', 'psicotecnico'],
+    ['atestado', 'exame medico', 'saude fisica e mental'],
+    ['organico', 'seguranca propria'],
+    ['socio', 'quadro societario', 'contrato social']
+  ];
+  function termos(q) {
+    // frases entre aspas ficam inteiras; demais palavras com 2+ letras
+    const out = []; const re = /"([^"]+)"|(\S+)/g; let m;
+    const nq = norm(q);
+    while ((m = re.exec(nq))) { const t = (m[1] || m[2]).trim(); if (t.length >= 2) out.push(t); }
+    return out.map(t => {
+      const alt = new Set([t]);
+      SIN.forEach(g => { if (g.some(w => w === t || (t.length >= 4 && (w.startsWith(t) || t.startsWith(w))))) g.forEach(w => alt.add(w)); });
+      return [...alt];
+    });
+  }
+  const casa = (txt, ts) => ts.every(alts => alts.some(a => txt.includes(a)));
+  function realca(s, ts) {
+    let h = esc(s); const n = norm(s);
+    const pos = [];
+    ts.flat().forEach(a => { let i = n.indexOf(a); while (i >= 0 && a.length) { pos.push([i, i + a.length]); i = n.indexOf(a, i + a.length); } });
+    if (!pos.length) return h;
+    pos.sort((x, y) => x[0] - y[0]);
+    let r = '', last = 0;
+    for (const [a, b] of pos) { if (a < last) continue; r += esc(s.slice(last, a)) + '<mark>' + esc(s.slice(a, b)) + '</mark>'; last = b; }
+    return r + esc(s.slice(last));
+  }
+
+  // ---------- índices ----------
+  const combosPorTipo = {}; // t -> {p -> [v...]}
+  const ondeItem = {};      // item -> [[t,p,v],...]
+  Object.keys(D.combos).forEach(k => {
+    const [t, p, v] = k.split('.').map(Number);
+    ((combosPorTipo[t] = combosPorTipo[t] || {})[p] = combosPorTipo[t][p] || []).push(v);
+    D.combos[k].forEach(i => (ondeItem[i] = ondeItem[i] || []).push([t, p, v]));
+  });
+  const tiposOrd = D.tipos.map((n, i) => i).sort((a, b) => D.tipos[a].localeCompare(D.tipos[b], 'pt'));
+  const faqPorProc = {};
+  D.faq.forEach((f, i) => f.procs.forEach(p => (faqPorProc[p] = faqPorProc[p] || []).push(i)));
+  const faqPorId = {}; D.faq.forEach((f, i) => (faqPorId[f.id] = i));
+  const itensNorm = D.itens.map(it => norm(it.join(' ')));
+  const faqNorm = D.faq.map(f => norm([f.tema, f.p, f.r, f.base].join(' ')));
+  const legNorm = D.leg.map(l => norm([l.n, l.a, l.s, l.o].join(' ')));
+  const gloNorm = D.glossario.map(g => norm(g.join(' ')));
+
+  // ---------- estado ----------
+  const marcados = (() => { try { return JSON.parse(localStorage.getItem('cl-marcados') || '{}'); } catch (e) { return {}; } })();
+  const salvaMarcados = () => { try { localStorage.setItem('cl-marcados', JSON.stringify(marcados)); } catch (e) { } };
+
+  // ---------- rotas ----------
+  function rota() {
+    const h = location.hash.replace(/^#\/?/, '');
+    const [nome, ...resto] = h.split('/');
+    document.querySelectorAll('.abas a').forEach(a => a.classList.toggle('ativa', (a.dataset.aba === (nome || 'inicio'))));
+    window.scrollTo(0, 0);
+    switch (nome) {
+      case 'checklist': return telaChecklist(resto.map(x => x === '' ? null : Number(x)));
+      case 'buscar': return telaBuscar(decodeURIComponent(resto.join('/') || ''));
+      case 'faq': return telaFaq(decodeURIComponent(resto[0] || ''));
+      case 'entendimentos': return telaEntend(decodeURIComponent(resto[0] || ''));
+      case 'normas': return telaNormas();
+      case 'glossario': return telaGlossario();
+      default: return telaInicio();
+    }
+  }
+  window.addEventListener('hashchange', rota);
+  const ir = h => { if (location.hash === h) rota(); else location.hash = h; };
+
+  // ---------- telas ----------
+  function telaInicio() {
+    const grupos = {};
+    D.guia.forEach((g, i) => (grupos[g.g] = grupos[g.g] || []).push(g));
+    app.innerHTML = `
+      <h1>O que você precisa fazer?</h1>
+      <p class="sub">Escolha uma situação para ver os documentos exigidos, o que a Polícia Federal verifica e o passo a passo — ou pesquise por palavra.</p>
+      <form class="busca-grande" id="fBusca" role="search">
+        <input id="qIni" type="search" placeholder="Ex.: CNV, coletes, reciclagem, plano de segurança, multa…" aria-label="Pesquisar">
+        <button class="btn prim">Buscar</button>
+      </form>
+      ${Object.keys(grupos).map(g => `
+        <section class="grupo-guia"><h2>${esc(g)}</h2><div class="grade">
+          ${grupos[g].map(x => `<button class="card-guia" data-t="${x.t}" data-p="${x.p}" data-v="${x.v}">${esc(x.n)}<small>${esc(semCol(D.procs[x.p]))} · ${esc(D.vis[x.v])}</small></button>`).join('')}
+        </div></section>`).join('')}
+      <p><a class="btn" href="#/checklist">Escolher tipo e procedimento manualmente →</a></p>`;
+    app.querySelector('#fBusca').onsubmit = e => { e.preventDefault(); ir('#/buscar/' + encodeURIComponent(app.querySelector('#qIni').value)); };
+    app.querySelectorAll('.card-guia').forEach(b => b.onclick = () => ir(`#/checklist/${b.dataset.t}/${b.dataset.p}/${b.dataset.v}`));
+  }
+
+  function telaChecklist([t, p, v]) {
+    if (t != null && !combosPorTipo[t]) t = null;
+    if (t == null || p == null || !combosPorTipo[t][p]) p = null;
+    const visDisp = p != null ? combosPorTipo[t][p] : [];
+    if (v == null || !visDisp.includes(v)) v = visDisp.length ? (visDisp.includes(0) ? 0 : visDisp[0]) : null;
+
+    const procsT = t != null ? Object.keys(combosPorTipo[t]).map(Number).sort((a, b) => D.procs[a].localeCompare(D.procs[b], 'pt')) : [];
+    app.innerHTML = `
+      <h1>Checklist</h1>
+      <div class="filtros">
+        <div class="campo"><label for="sT">1. Tipo ou categoria</label>
+          <select id="sT"><option value="">Selecione…</option>
+          ${tiposOrd.map(i => `<option value="${i}" ${i === t ? 'selected' : ''}>${esc(semCol(D.tipos[i]))} (${esc(colch(D.tipos[i]))})</option>`).join('')}</select>
+          <div class="dica">Empresa, serviço orgânico, profissional, instituição financeira…</div></div>
+        <div class="campo"><label for="sP">2. Procedimento</label>
+          <select id="sP" ${t == null ? 'disabled' : ''}><option value="">${t == null ? 'Escolha primeiro o tipo' : 'Selecione…'}</option>
+          ${procsT.map(i => `<option value="${i}" ${i === p ? 'selected' : ''}>${esc(semCol(D.procs[i]))} (${esc(colch(D.procs[i]))})</option>`).join('')}</select>
+          <div class="dica">${t != null ? procsT.length + ' procedimentos para este tipo' : '&nbsp;'}</div></div>
+      </div>
+      ${p != null ? `<div class="campo"><label>3. Visualização</label></div>
+      <div class="seg" role="group" aria-label="Visualização">
+        ${D.vis.map((n, i) => `<button data-v="${i}" aria-pressed="${i === v}" ${visDisp.includes(i) ? '' : 'disabled'}>${esc(n)}</button>`).join('')}
+        <span class="exp">${esc(VIS_EXP[D.vis[v]] || '')}</span></div>` : ''}
+      <div id="res"></div>`;
+    app.querySelector('#sT').onchange = e => ir('#/checklist/' + e.target.value);
+    app.querySelector('#sP').onchange = e => ir(`#/checklist/${t}/${e.target.value}`);
+    app.querySelectorAll('.seg button[data-v]').forEach(b => b.onclick = () => ir(`#/checklist/${t}/${p}/${b.dataset.v}`));
+    const res = app.querySelector('#res');
+    if (p == null) {
+      res.innerHTML = `<div class="vazio">${t == null ? 'Escolha o tipo ou categoria. Não sabe por onde começar? Veja as <a href="#/">situações mais comuns</a>.' : 'Agora escolha o procedimento.'}</div>`;
+      return;
+    }
+    const chave = `${t}.${p}.${v}`;
+    const lista = D.combos[chave] || [];
+    const mk = marcados[chave] = marcados[chave] || {};
+    res.innerHTML = `
+      <div class="impr-cab"><h2>${esc(semCol(D.tipos[t]))} — ${esc(semCol(D.procs[p]))} (${esc(D.vis[v])})</h2></div>
+      <div class="barra"><span class="contagem">${lista.length} item(ns) · <span id="feitos"></span></span>
+        <span class="nao-imprimir">
+          <button class="btn" id="bLimpa">Desmarcar</button>
+          <button class="btn" id="bCopia">Copiar</button>
+          <button class="btn" id="bLink">Link</button>
+          <button class="btn" id="bImp">Imprimir</button></span></div>
+      <ol class="itens">${lista.map((i, n) => { const it = D.itens[i]; return `
+        <li class="item ${mk[i] ? 'feito' : ''}" data-i="${i}">
+          <input type="checkbox" id="c${n}" ${mk[i] ? 'checked' : ''} aria-label="Marcar item">
+          <span class="fase">${esc(it[0])}</span>
+          <label class="txt" for="c${n}">${esc(it[1])}${it[2] ? ` — <span class="val">${esc(it[2])}</span>` : ''}</label>
+          <span class="meta">${it[3] ? `<b>Responsável:</b> ${esc(it[3])} · ` : ''}<span class="ref">${esc(it[4])}</span></span>
+        </li>`; }).join('')}</ol>
+      ${faqBloco(p)}
+      <p class="aviso">As marcações ficam salvas apenas neste aparelho. As referências indicam o dispositivo principal de cada item.</p>`;
+    const atualiza = () => { const n = Object.values(mk).filter(Boolean).length; res.querySelector('#feitos').textContent = `${n} marcado(s)`; };
+    atualiza();
+    res.querySelectorAll('.item input').forEach(cb => cb.onchange = () => {
+      const li = cb.closest('.item'); const i = li.dataset.i; mk[i] = cb.checked; li.classList.toggle('feito', cb.checked); salvaMarcados(); atualiza();
+    });
+    res.querySelector('#bLimpa').onclick = () => { marcados[chave] = {}; salvaMarcados(); rota(); };
+    res.querySelector('#bImp').onclick = () => { res.querySelectorAll('details').forEach(d => d.open = true); window.print(); };
+    res.querySelector('#bLink').onclick = () => copiar(location.href, 'Link copiado.');
+    res.querySelector('#bCopia').onclick = () => {
+      const txt = `${semCol(D.tipos[t])} — ${semCol(D.procs[p])} (${D.vis[v]})\n\n` + lista.map((i, n) => { const it = D.itens[i]; return `${mk[i] ? '[x]' : '[ ]'} ${n + 1}. ${it[0]}: ${it[1]}${it[2] ? ' — ' + it[2] : ''} (${it[4]})`; }).join('\n');
+      copiar(txt, 'Checklist copiado.');
+    };
+    ligaTags(res);
+  }
+
+  function faqBloco(p) {
+    const ids = faqPorProc[p] || [];
+    if (!ids.length) return '';
+    return `<h2>Perguntas frequentes sobre este procedimento (${ids.length})</h2>
+      ${ids.map(i => faqHtml(D.faq[i])).join('')}`;
+  }
+  function faqHtml(f, ts) {
+    const hl = s => ts ? realca(s, ts) : esc(s);
+    return `<details class="faq" id="${esc(f.id)}"><summary>${hl(f.p)}</summary><div class="corpo">
+      <p>${hl(f.r)}</p>
+      <p class="meta">${f.base && f.base !== '—' ? `<b>Base:</b> ${esc(f.base)} · ` : ''}${esc(f.fonte)}</p>
+      <div>${f.procs.map(pp => `<button class="tag lnk" data-proc="${pp}">${esc(semCol(D.procs[pp]))}</button>`).join('')}</div>
+    </div></details>`;
+  }
+  function ligaTags(raiz) {
+    raiz.querySelectorAll('.tag.lnk[data-proc]').forEach(b => b.onclick = () => abrirProc(Number(b.dataset.proc)));
+  }
+  function abrirProc(p, vPref) {
+    // escolhe o primeiro tipo (alfabético) que tenha o procedimento
+    const t = tiposOrd.find(tt => combosPorTipo[tt] && combosPorTipo[tt][p]);
+    if (t == null) return;
+    ir(`#/checklist/${t}/${p}${vPref != null ? '/' + vPref : ''}`);
+  }
+
+  function telaBuscar(q) {
+    app.innerHTML = `
+      <h1>Buscar</h1>
+      <form class="busca-grande" id="fB" role="search">
+        <input id="q" type="search" value="${esc(q)}" placeholder="Palavras ou siglas (todas devem constar). Use aspas para expressão exata." aria-label="Pesquisar" autofocus>
+        <button class="btn prim">Buscar</button></form>
+      <div class="chips" id="fil" role="group" aria-label="Filtrar resultados">
+        ${['Tudo', 'Checklist', 'Perguntas', 'Normas', 'Glossário'].map((n, i) => `<button data-f="${i}" aria-pressed="${i === 0}">${n}</button>`).join('')}
+      </div>
+      <div id="rb"></div>`;
+    const inp = app.querySelector('#q'); let filtro = 0;
+    app.querySelector('#fB').onsubmit = e => { e.preventDefault(); history.replaceState(null, '', '#/buscar/' + encodeURIComponent(inp.value)); roda(); };
+    let tm; inp.oninput = () => { clearTimeout(tm); tm = setTimeout(() => { history.replaceState(null, '', '#/buscar/' + encodeURIComponent(inp.value)); roda(); }, 250); };
+    app.querySelectorAll('#fil button').forEach(b => b.onclick = () => { filtro = +b.dataset.f; app.querySelectorAll('#fil button').forEach(x => x.setAttribute('aria-pressed', x === b)); roda(); });
+    function roda() {
+      const ts = termos(inp.value); const rb = app.querySelector('#rb');
+      if (!ts.length) { rb.innerHTML = `<div class="vazio">Digite ao menos uma palavra. Siglas e sinônimos comuns são reconhecidos (CNV, AMPO, carro-forte, reciclagem…).</div>`; return; }
+      const rI = [], rF = [], rL = [], rG = [];
+      if (filtro === 0 || filtro === 1) itensNorm.forEach((s, i) => { if (ondeItem[i] && casa(s, ts)) rI.push(i); });
+      if (filtro === 0 || filtro === 2) faqNorm.forEach((s, i) => { if (casa(s, ts)) rF.push(i); });
+      if (filtro === 0 || filtro === 3) legNorm.forEach((s, i) => { if (casa(s, ts)) rL.push(i); });
+      if (filtro === 0 || filtro === 4) gloNorm.forEach((s, i) => { if (casa(s, ts)) rG.push(i); });
+      const tot = rI.length + rF.length + rL.length + rG.length;
+      if (!tot) { rb.innerHTML = `<div class="vazio">Nenhum resultado. Tente parte da palavra (ex.: "colet") ou outro termo.</div>`; return; }
+      const LIM = 150;
+      rb.innerHTML = `<p class="contagem">${tot} resultado(s)</p>
+        ${rF.length ? `<section class="res-grupo"><h2>Perguntas frequentes (${rF.length})</h2>${rF.map(i => faqHtml(D.faq[i], ts)).join('')}</section>` : ''}
+        ${rI.length ? `<section class="res-grupo"><h2>Itens do checklist (${rI.length})</h2>${rI.slice(0, LIM).map(i => {
+          const it = D.itens[i]; const on = ondeItem[i]; const procs = [...new Set(on.map(x => x[1]))]; const tipos = [...new Set(on.map(x => x[0]))];
+          return `<div class="res"><div>${realca(it[1], ts)}${it[2] ? ` — <span class="val">${realca(it[2], ts)}</span>` : ''}</div>
+            <div class="onde">${procs.map(pp => `<button class="tag lnk" data-proc="${pp}" data-v="${on.find(x => x[1] === pp)[2]}">${esc(semCol(D.procs[pp]))} · ${esc(D.vis[on.find(x => x[1] === pp)[2]])}</button>`).join('')}
+            <br>${esc(it[4])} · Aplica-se a ${tipos.length} tipo(s): ${esc(tipos.slice(0, 4).map(x => semCol(D.tipos[x])).join('; '))}${tipos.length > 4 ? '…' : ''}</div></div>`; }).join('')}
+          ${rI.length > LIM ? `<p class="meta">Exibindo ${LIM} de ${rI.length}. Acrescente palavras para refinar.</p>` : ''}</section>` : ''}
+        ${rL.length ? `<section class="res-grupo"><h2>Normas (${rL.length})</h2>${rL.map(i => normaHtml(D.leg[i], ts)).join('')}</section>` : ''}
+        ${rG.length ? `<section class="res-grupo"><h2>Glossário (${rG.length})</h2><dl class="glo">${rG.map(i => `<dt>${realca(D.glossario[i][0], ts)}</dt><dd>${realca(D.glossario[i][1], ts)}</dd>`).join('')}</dl></section>` : ''}`;
+      rb.querySelectorAll('.tag.lnk[data-proc]').forEach(b => b.onclick = () => abrirProc(+b.dataset.proc, b.dataset.v != null ? +b.dataset.v : null));
+    }
+    roda(); if (!q) inp.focus();
+  }
+
+  function telaFaq(sel) {
+    const temas = [...new Set(D.faq.map(f => f.tema))].sort((a, b) => a.localeCompare(b, 'pt'));
+    app.innerHTML = `
+      <h1>Perguntas frequentes</h1>
+      <p class="sub">Síntese de entendimentos da Coordenação-Geral de Controle de Serviços e Produtos (CGCSP/PF), em linguagem simples. Não substitui a análise do caso concreto.</p>
+      <div class="campo"><input id="qf" type="search" placeholder="Filtrar perguntas…" aria-label="Filtrar perguntas"></div>
+      <div class="chips" id="tm">${['Todos', ...temas].map((n, i) => `<button data-t="${esc(i ? n : '')}" aria-pressed="${i === 0}">${esc(n)}</button>`).join('')}</div>
+      <div id="lf"></div>`;
+    let tema = ''; const qf = app.querySelector('#qf');
+    const roda = () => {
+      const ts = termos(qf.value);
+      const l = D.faq.map((f, i) => i).filter(i => (!tema || D.faq[i].tema === tema) && (!ts.length || casa(faqNorm[i], ts)));
+      const lf = app.querySelector('#lf');
+      lf.innerHTML = l.length ? `<p class="contagem">${l.length} pergunta(s)</p>` + l.map(i => faqHtml(D.faq[i], ts.length ? ts : null)).join('') : '<div class="vazio">Nenhuma pergunta encontrada.</div>';
+      ligaTags(lf);
+    };
+    qf.oninput = roda;
+    app.querySelectorAll('#tm button').forEach(b => b.onclick = () => { tema = b.dataset.t; app.querySelectorAll('#tm button').forEach(x => x.setAttribute('aria-pressed', x === b)); roda(); });
+    roda();
+    if (sel && faqPorId[sel] != null) { const d = document.getElementById(sel); if (d) { d.open = true; d.scrollIntoView(); } }
+  }
+
+  // ---------- Entendimentos (pareceres, ementas, despachos e orientações) ----------
+  // Conteúdo público: sínteses da aba Perguntas. Lista da intranet: importada pelo próprio servidor,
+  // a partir das páginas da CGCSP em que ele já está autenticado, e guardada só neste aparelho.
+  const INTRA = {
+    didoc: { nome: 'Pareceres DIDOC', url: 'https://pfgovbr.sharepoint.com/sites/SITECGCSP/DIDOC/SitePages/PARECERES.aspx' },
+    daj: { nome: 'Ementas DAJ', url: 'https://pfgovbr.sharepoint.com/sites/SITECGCSP/DAJ/SitePages/Ementas.aspx' }
+  };
+  const INTRA_BASE = 'https://pfgovbr.sharepoint.com';
+  const CHAVE_INTRA = 'pareceres-intranet';
+  const ASSUNTOS = [
+    ['Alteração de atos e quadro societário', /socio|societari|contrato social|alteracao de atos|capital social|filial|razao social|cnpj/],
+    ['Análise e gerenciamento de riscos', /gerenciamento de risco|analise de risco|analise e gerenciamento/],
+    ['Área pública e projetos de segurança', /area publica|via publica|logradouro|projeto de seguranca/],
+    ['Armas, munições e CRAF', /\barma|muni[cç]|craf|calibre|armamento|recarga/],
+    ['Autorização, renovação e revisão', /autoriza|renova|revisao de autoriza|funcionamento|alvara|cancelamento a pedido|encerramento/],
+    ['Cães', /\bcaes?\b|cinotec|k9/],
+    ['Carteira Nacional de Vigilante (CNV)', /\bcnv\b|carteira nacional de vigilante|carteira de vigilante/],
+    ['Clandestinidade e atividade irregular', /clandestin|irregular|sem autoriza/],
+    ['Coletes e armas de menor potencial ofensivo', /colete|balistic|ampo|menor potencial|espargidor|arma de choque|incapacitante/],
+    ['Comunicação de ocorrências e extravios', /ocorrencia|extravi|roubo|furto|sinistro/],
+    ['Contratação, licitação e tomadores do serviço', /licita|contratante|tomador|terceiriz|condominio|porteiro|vigia\b|controlador de acesso/],
+    ['Cursos, escolas e instrutores', /curso|escola de formacao|formacao|reciclagem|atualizacao|extensao|instrutor|matricula|disciplina|carga horaria/],
+    ['Escolta armada', /escolta/],
+    ['Eventos', /evento|espetaculo|show/],
+    ['Fiscalização e vistorias', /fiscaliza|vistoria|inspecao|diligencia/],
+    ['Gestor de segurança', /gestor/],
+    ['Instituições financeiras e plano de segurança', /banc|agencia|instituicao financeira|cooperativa de credito|plano de seguranca|correspondente|lotérica|loterica|caixa eletronico/],
+    ['Medidas judiciais e responsabilidade', /judicial|mandado de seguranca|liminar|dano moral|\bagu\b|acao civil|responsabilidade civil/],
+    ['Monitoramento e sistemas eletrônicos', /monitora|alarme|cftv|camera|eletronic|rastre/],
+    ['Penalidades e processo punitivo', /multa|penalidade|infra[cç]|auto de constat|punitiv|advertencia|dosimetria|cancelamento punitivo|interdi/],
+    ['Prazos, recursos e procedimento', /recurso|prazo|prescri|decaden|intima|notifica|defesa|nulidade|processo administrativo/],
+    ['Profissionais: requisitos e registro', /vigilante|requisito|antecedente|escolaridade|psicolog|saude|idade minima|cbo|profissional/],
+    ['Segurança pessoal', /seguranca pessoal/],
+    ['Serviço orgânico', /organic|seguranca propria/],
+    ['Taxas', /\btaxa|\bgru\b|recolhimento/],
+    ['Transporte de valores e veículos especiais', /transporte de valores|transporte de numerario|carro.forte|veiculo especial|blindad/],
+    ['Uniforme', /uniforme|fardamento/]
+  ];
+  const assuntosDe = (txt, fb) => { const n = norm(txt); const a = ASSUNTOS.filter(x => x[1].test(n)).map(x => x[0]); return a.length ? a : [fb || 'Outros assuntos']; };
+  const lerIntra = () => { try { const o = JSON.parse(localStorage.getItem(CHAVE_INTRA) || 'null'); return o && Array.isArray(o.itens) ? o : { atualizado: null, itens: [] }; } catch (e) { return { atualizado: null, itens: [] }; } };
+  const gravaIntra = o => { try { localStorage.setItem(CHAVE_INTRA, JSON.stringify(o)); return true; } catch (e) { return false; } };
+  const absUrl = h => { if (!h) return ''; try { const u = new URL(h, INTRA_BASE); return /^https:$/.test(u.protocol) ? u.href : ''; } catch (e) { return ''; } };
+  const limpa = s => String(s || '').replace(/\s+/g, ' ').trim();
+  const pareceNum = s => /\d/.test(s) && s.length <= 40 && !/\s{2,}/.test(s);
+
+  // Lê o que foi copiado da página da intranet (HTML com tabelas; na falta, texto separado por tabulação).
+  function interpretaColagem(html, texto, fontePref) {
+    const out = [];
+    if (html && /<table/i.test(html)) {
+      const doc = new DOMParser().parseFromString(html, 'text/html');
+      doc.querySelectorAll('table').forEach(tb => {
+        const linhas = [...tb.querySelectorAll('tr')];
+        let iNum = -1, iTxt = -1, iLink = -1, fonte = fontePref;
+        linhas.forEach(tr => {
+          const cs = [...tr.children];
+          const tx = cs.map(c => limpa(c.textContent));
+          const nx = tx.map(norm);
+          if (nx.some(x => x === 'numero' || x === 'n.' || x === 'no' || x === 'nº')) {
+            iNum = nx.findIndex(x => /^(numero|n\.|no|nº)$/.test(x));
+            iTxt = nx.findIndex(x => /assunto|ementa|tema|descricao/.test(x));
+            iLink = nx.findIndex(x => /link|arquivo|documento|integra/.test(x));
+            if (nx.some(x => /ementa/.test(x))) fonte = 'daj'; else if (nx.some(x => /assunto/.test(x))) fonte = 'didoc';
+            return;
+          }
+          if (iNum < 0 || iTxt < 0 || !cs[iNum] || !cs[iTxt]) return;
+          const num = tx[iNum], txt = tx[iTxt];
+          if (!num || !txt || !pareceNum(num)) return;
+          let a = iLink >= 0 && cs[iLink] ? cs[iLink].querySelector('a[href]') : null;
+          if (!a) a = tr.querySelector('a[href]');
+          out.push({ fonte: fonte || 'didoc', num, txt, link: absUrl(a && a.getAttribute('href')) });
+        });
+      });
+    }
+    if (!out.length && texto) {
+      String(texto).split(/\r?\n/).forEach(l => {
+        const c = l.split('\t').map(limpa);
+        if (c.length >= 2 && pareceNum(c[0]) && c[1].length > 8 && !/^numero$/.test(norm(c[0]))) out.push({ fonte: fontePref || 'didoc', num: c[0], txt: c[1], link: '' });
+      });
+    }
+    return out;
+  }
+
+  function telaEntend(sel) {
+    const intra = lerIntra();
+    const lista = [];
+    D.faq.forEach((f, i) => lista.push({ tipo: 'pub', i, titulo: f.p, txt: f.r, base: f.base, fonte: f.fonte, ass: assuntosDe([f.tema, f.p, f.r, f.base].join(' '), f.tema) }));
+    intra.itens.forEach(x => lista.push({ tipo: 'intra', titulo: (x.fonte === 'daj' ? 'Ementa DAJ ' : 'Parecer DIDOC ') + x.num, txt: x.txt, link: x.link, fonte: INTRA[x.fonte] ? INTRA[x.fonte].nome : x.fonte, ass: assuntosDe(x.txt) }));
+    lista.forEach(x => x.n = norm([x.titulo, x.txt, x.base, x.fonte].join(' ')));
+    const porAss = {};
+    lista.forEach((x, k) => x.ass.forEach(a => (porAss[a] = porAss[a] || []).push(k)));
+    const nomes = Object.keys(porAss).sort((a, b) => a === 'Outros assuntos' ? 1 : b === 'Outros assuntos' ? -1 : a.localeCompare(b, 'pt'));
+    const dt = intra.atualizado ? new Date(intra.atualizado).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }) : null;
+
+    app.innerHTML = `
+      <h1>Entendimentos</h1>
+      <p class="sub">Pareceres, ementas, despachos e orientações da CGCSP/PF organizados por assunto, em ordem alfabética. Um mesmo entendimento aparece em todos os assuntos de que trata.</p>
+      <div class="campo"><input id="qe" type="search" placeholder="Consulta rápida: palavra, sigla ou número…" aria-label="Pesquisar entendimentos"></div>
+      <nav class="letras" id="letras" aria-label="Assuntos"></nav>
+      <div id="le"></div>
+      <details class="intra cartao" id="pIntra" ${intra.itens.length ? '' : 'open'}>
+        <summary><b>Servidores da PF:</b> lista completa da intranet ${intra.itens.length ? `<span class="tag">${intra.itens.length} itens · ${esc(dt)}</span>` : '<span class="tag">não importada</span>'}</summary>
+        <div class="corpo">
+          <p>A íntegra dos pareceres e ementas continua apenas na intranet. Para incluir aqui a lista atualizada, sem precisar de nova versão do aplicativo:</p>
+          <ol>
+            <li>Abra a página (é preciso estar conectado à intranet com seu login):
+              ${Object.keys(INTRA).map(k => `<a class="btn" data-f="${k}" href="${esc(INTRA[k].url)}" target="_blank" rel="noopener">${esc(INTRA[k].nome)} ↗</a>`).join(' ')}</li>
+            <li>Na página, selecione tudo e copie (<kbd>Ctrl</kbd>+<kbd>A</kbd>, <kbd>Ctrl</kbd>+<kbd>C</kbd>; no celular, “Selecionar tudo” › “Copiar”).</li>
+            <li>Volte aqui e cole no quadro abaixo (<kbd>Ctrl</kbd>+<kbd>V</kbd> ou toque longo › “Colar”).</li>
+          </ol>
+          <div id="cola" class="cola" contenteditable="true" role="textbox" aria-label="Colar aqui o conteúdo copiado da página da intranet" data-ph="Cole aqui o conteúdo copiado da página…"></div>
+          <p class="meta" id="msgIntra"></p>
+          <p class="meta">Os dados importados ficam guardados somente neste navegador e não são enviados a lugar nenhum. Cada link “Abrir na intranet” exige o seu login.</p>
+          ${intra.itens.length ? '<button class="btn" id="bApaga">Apagar lista importada</button>' : ''}
+        </div>
+      </details>`;
+
+    let fontePref = sessionStorage.getItem('intra-ultima') || null;
+    app.querySelectorAll('#pIntra a[data-f]').forEach(a => a.addEventListener('click', () => { fontePref = a.dataset.f; sessionStorage.setItem('intra-ultima', fontePref); }));
+    const cola = app.querySelector('#cola'), msg = app.querySelector('#msgIntra');
+    cola.addEventListener('paste', e => {
+      e.preventDefault();
+      const cd = e.clipboardData || window.clipboardData;
+      const novos = interpretaColagem(cd.getData('text/html'), cd.getData('text/plain') || cd.getData('Text'), fontePref);
+      if (!novos.length) { msg.textContent = 'Não encontrei a tabela de pareceres/ementas no conteúdo colado. Confira se copiou a página inteira (Ctrl+A, Ctrl+C) e tente de novo.'; cola.textContent = ''; return; }
+      const atual = lerIntra(); const mapa = new Map(atual.itens.map(x => [x.fonte + '|' + x.num, x]));
+      let inc = 0; novos.forEach(x => { const k = x.fonte + '|' + x.num; if (!mapa.has(k)) inc++; mapa.set(k, x); });
+      const ok = gravaIntra({ atualizado: new Date().toISOString(), itens: [...mapa.values()] });
+      msg.textContent = ok ? `${novos.length} itens lidos (${inc} novos). Atualizando…` : 'Não foi possível gravar neste navegador (armazenamento cheio ou bloqueado).';
+      if (ok) setTimeout(() => telaEntend(sel), 700);
+    });
+    cola.addEventListener('input', () => { if (cola.textContent.trim()) { cola.textContent = ''; msg.textContent = 'Use colar (Ctrl+V); não é preciso digitar.'; } });
+    const bA = app.querySelector('#bApaga');
+    if (bA) bA.onclick = () => { try { localStorage.removeItem(CHAVE_INTRA); } catch (e) { } telaEntend(sel); };
+
+    const qe = app.querySelector('#qe');
+    const itemHtml = (x, ts) => {
+      const hl = s => ts ? realca(s, ts) : esc(s);
+      return `<details class="faq ${x.tipo}"><summary>${hl(x.titulo)}</summary><div class="corpo">
+        ${x.tipo === 'intra' ? `<p>${hl(x.txt)}</p><p class="meta"><span class="tag">intranet · salvo neste aparelho</span> ${x.link ? `<a class="btn" href="${esc(x.link)}" target="_blank" rel="noopener">Abrir na intranet ↗</a>` : `<a class="btn" href="${esc((INTRA[x.fonte === 'Ementas DAJ' ? 'daj' : 'didoc'] || INTRA.didoc).url)}" target="_blank" rel="noopener">Abrir página da intranet ↗</a>`}</p>`
+          : `<p>${hl(x.txt)}</p><p class="meta">${x.base && x.base !== '—' ? `<b>Base:</b> ${esc(x.base)} · ` : ''}${esc(x.fonte)}</p>
+             <div>${D.faq[x.i].procs.map(pp => `<button class="tag lnk" data-proc="${pp}">${esc(semCol(D.procs[pp]))}</button>`).join('')}</div>`}
+        <p class="meta">Assuntos: ${x.ass.map(a => `<button class="tag lnk" data-ass="${esc(a)}">${esc(a)}</button>`).join('')}</p>
+      </div></details>`;
+    };
+    const roda = () => {
+      const ts = termos(qe.value); const le = app.querySelector('#le'); const letras = app.querySelector('#letras');
+      if (ts.length) {
+        letras.innerHTML = '';
+        const r = lista.map((x, k) => k).filter(k => casa(lista[k].n, ts));
+        le.innerHTML = r.length ? `<p class="contagem">${r.length} entendimento(s)</p>` + r.map(k => itemHtml(lista[k], ts)).join('') : '<div class="vazio">Nada encontrado. Tente parte da palavra ou outro termo.</div>';
+      } else {
+        const ini = [...new Set(nomes.map(n => norm(n[0]).toUpperCase()))];
+        letras.innerHTML = ini.map(l => `<a href="#" data-l="${esc(l)}">${esc(l)}</a>`).join('');
+        le.innerHTML = nomes.map(a => `<details class="assunto" data-a="${esc(a)}" data-l="${esc(norm(a[0]).toUpperCase())}" ${a === sel ? 'open' : ''}>
+          <summary>${esc(a)} <span class="tag">${porAss[a].length}</span></summary><div class="corpo-ass"></div></details>`).join('');
+        le.querySelectorAll('details.assunto').forEach(d => {
+          const enche = () => { const c = d.querySelector('.corpo-ass'); if (!c.innerHTML) { c.innerHTML = porAss[d.dataset.a].map(k => itemHtml(lista[k])).join(''); liga(c); } };
+          d.addEventListener('toggle', () => { if (d.open) enche(); });
+          if (d.open) { enche(); setTimeout(() => d.scrollIntoView(), 0); }
+        });
+        letras.querySelectorAll('a').forEach(a => a.onclick = e => { e.preventDefault(); const d = le.querySelector(`details[data-l="${a.dataset.l}"]`); if (d) d.scrollIntoView({ behavior: 'smooth' }); });
+      }
+      liga(le);
+    };
+    function liga(raiz) {
+      ligaTags(raiz);
+      raiz.querySelectorAll('.tag.lnk[data-ass]').forEach(b => b.onclick = () => { qe.value = ''; ir('#/entendimentos/' + encodeURIComponent(b.dataset.ass)); });
+    }
+    let tm; qe.oninput = () => { clearTimeout(tm); tm = setTimeout(roda, 200); };
+    roda();
+  }
+
+  function normaHtml(l, ts) {
+    const hl = s => ts ? realca(s, ts) : esc(s);
+    const rev = /revogad|superad/i.test(l.s) && /^Revogadas/.test(l.g);
+    return `<div class="norma ${rev ? 'rev' : ''}"><h3>${hl(l.n)}</h3><p style="margin:.3em 0">${hl(l.a)}</p>
+      <div class="s">${hl(l.s)}</div>${l.o && l.o !== '—' ? `<div class="meta">No checklist: ${hl(l.o)}</div>` : ''}
+      ${l.u ? `<p style="margin:.5em 0 0"><a class="btn" href="${esc(l.u)}" target="_blank" rel="noopener">Texto oficial ↗</a></p>` : ''}</div>`;
+  }
+  function telaNormas() {
+    const g = {}; D.leg.forEach(l => (g[l.g] = g[l.g] || []).push(l));
+    app.innerHTML = `<h1>Normas de referência</h1>
+      <p class="sub">Normas aplicáveis, situação de vigência e link para o texto oficial.</p>
+      ${Object.keys(g).map(k => `<h2>${esc(k)}</h2>${g[k].map(l => normaHtml(l)).join('')}`).join('')}`;
+  }
+  function telaGlossario() {
+    app.innerHTML = `<h1>Glossário</h1><div class="campo"><input id="qg" type="search" placeholder="Filtrar termos…" aria-label="Filtrar termos"></div><dl class="glo" id="lg"></dl>`;
+    const qg = app.querySelector('#qg');
+    const roda = () => { const ts = termos(qg.value); app.querySelector('#lg').innerHTML = D.glossario.map((x, i) => i).filter(i => !ts.length || casa(gloNorm[i], ts)).map(i => `<dt>${esc(D.glossario[i][0])}</dt><dd>${esc(D.glossario[i][1])}</dd>`).join('') || '<div class="vazio">Nenhum termo.</div>'; };
+    qg.oninput = roda; roda();
+  }
+
+  function copiar(txt, msg) {
+    const ok = () => alertaCurto(msg);
+    if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(txt).then(ok, () => fallback());
+    else fallback();
+    function fallback() { const ta = document.createElement('textarea'); ta.value = txt; document.body.appendChild(ta); ta.select(); try { document.execCommand('copy'); ok(); } catch (e) { } ta.remove(); }
+  }
+  function alertaCurto(msg) {
+    const d = document.createElement('div'); d.textContent = msg; d.setAttribute('role', 'status');
+    d.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1D2733;color:#fff;padding:10px 18px;border-radius:20px;z-index:99;font-size:.95rem';
+    document.body.appendChild(d); setTimeout(() => d.remove(), 1800);
+  }
+
+  // ---------- instalação / offline ----------
+  document.getElementById('versao').textContent = 'Base: ' + (D.versao || '').replace(/[()]/g, '') + ' · Aplicativo v1.9.0';
+  let evInst = null; const bI = document.getElementById('btnInstalar');
+  window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); evInst = e; bI.hidden = false; });
+  bI.onclick = () => { if (evInst) { evInst.prompt(); evInst = null; bI.hidden = true; } };
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
+
+  rota();
+})();

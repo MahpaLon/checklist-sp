@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Checklist Segurança Privada</title>
+<meta name="description" content="Consulta rápida à legislação de segurança privada: documentos, fiscalização, processos, perguntas frequentes e normas.">
+<meta name="theme-color" content="#1F4E78">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topo">
+  <div class="topo-in">
+    <a href="#/" class="marca" aria-label="Início">
+      <img src="icons/icon-192.png" alt="" width="32" height="32">
+      <span><strong>Checklist</strong> Segurança Privada</span>
+    </a>
+    <button id="btnInstalar" class="btn-inst" hidden>Instalar</button>
+  </div>
+  <nav class="abas" aria-label="Seções">
+    <a href="#/" data-aba="inicio">Início</a>
+    <a href="#/checklist" data-aba="checklist">Checklist</a>
+    <a href="#/buscar" data-aba="buscar">Buscar</a>
+    <a href="#/faq" data-aba="faq">Perguntas</a>
+    <a href="#/entendimentos" data-aba="entendimentos">Entendimentos</a>
+    <a href="#/normas" data-aba="normas">Normas</a>
+    <a href="#/glossario" data-aba="glossario">Glossário</a>
+  </nav>
+</header>
+
+<main id="app" tabindex="-1"></main>
+
+<footer class="rodape">
+  <p><strong>Ferramenta de apoio à consulta.</strong> Não substitui a leitura das normas nem as decisões da Polícia Federal. Confira sempre o texto oficial vigente.</p>
+  <p id="versao"></p>
+</footer>
+
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
