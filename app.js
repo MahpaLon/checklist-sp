@@ -475,7 +475,7 @@
   }
 
   // ---------- instalação / offline ----------
-  document.getElementById('versao').textContent = 'Base: ' + (D.versao || '').replace(/[()]/g, '') + ' · Aplicativo v1.9.0';
+  document.getElementById('versao').textContent = 'Base: ' + (D.versao || '').replace(/[()]/g, '') + ' · Aplicativo v1.9.1';
   let evInst = null; const bI = document.getElementById('btnInstalar');
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); evInst = e; bI.hidden = false; });
   bI.onclick = () => { if (evInst) { evInst.prompt(); evInst = null; bI.hidden = true; } };
