@@ -70,7 +70,8 @@
   D.faq.forEach((f, i) => f.procs.forEach(p => (faqPorProc[p] = faqPorProc[p] || []).push(i)));
   const faqPorId = {}; D.faq.forEach((f, i) => (faqPorId[f.id] = i));
   const itensNorm = D.itens.map(it => norm(it.join(' ')));
-  const faqNorm = D.faq.map(f => norm([f.tema, f.p, f.r, f.base].join(' ')));
+  const faqPub = D.faq.map(f => norm([f.tema, f.p, f.r, f.base].join(' ')));
+  const faqNorm = faqPub.slice(); // recebe também os pareceres importados (ver ligaIntra)
   const legNorm = D.leg.map(l => norm([l.n, l.a, l.s, l.o].join(' ')));
   const gloNorm = D.glossario.map(g => norm(g.join(' ')));
 
@@ -195,6 +196,7 @@
     return `<details class="faq" id="${esc(f.id)}"><summary>${hl(f.p)}</summary><div class="corpo">
       <p>${hl(f.r)}</p>
       <p class="meta">${f.base && f.base !== '—' ? `<b>Base:</b> ${esc(f.base)} · ` : ''}${esc(f.fonte)}</p>
+      ${origemHtml(f, ts)}
       <div>${f.procs.map(pp => `<button class="tag lnk" data-proc="${pp}">${esc(semCol(D.procs[pp]))}</button>`).join('')}</div>
     </div></details>`;
   }
@@ -315,6 +317,32 @@
   const limpa = s => String(s || '').replace(/\s+/g, ' ').trim();
   const pareceNum = s => /\d/.test(s) && s.length <= 40 && !/\s{2,}/.test(s);
 
+  // Ligação pergunta -> parecer. data.js traz só um código curto de cada parecer de origem (20 bits: vários
+  // números possíveis dão o mesmo código, então ele não revela o número). O número e o link vêm da lista importada.
+  const codIntra = (fonte, num) => {
+    const g = String(num).match(/\d+/g) || []; const d = (fonte === 'daj' ? g[0] : g.sort((a, b) => b.length - a.length)[0]) || '';
+    const s = fonte + ':' + d.replace(/^0+/, ''); let h = 2166136261;
+    for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0;
+    return (fonte === 'daj' ? 'a' : 'd') + (((h >>> 12) ^ h) & 0xFFFFF).toString(16).padStart(5, '0');
+  };
+  const nomeIntra = x => (x.fonte === 'daj' ? 'Ementa DAJ ' : 'Parecer DIDOC ') + x.num;
+  const linkIntra = (x, ts) => `<a href="${esc(x.link || INTRA[x.fonte === 'daj' ? 'daj' : 'didoc'].url)}" target="_blank" rel="noopener">${ts ? realca(nomeIntra(x), ts) : esc(nomeIntra(x))} ↗</a>`;
+  let intraPorCod = {}, intraSobra = [];
+  function ligaIntra() {
+    intraPorCod = {}; const usados = new Set(D.faq.flatMap(f => f.c || [])); intraSobra = [];
+    lerIntra().itens.forEach(x => { const c = codIntra(x.fonte, x.num); if (usados.has(c)) (intraPorCod[c] = intraPorCod[c] || []).push(x); else intraSobra.push(x); });
+    D.faq.forEach((f, i) => { faqNorm[i] = [faqPub[i], ...origens(f).map(x => norm(nomeIntra(x) + ' ' + x.txt))].join(' '); });
+  }
+  const origens = f => (f.c || []).flatMap(c => intraPorCod[c] || []);
+  function origemHtml(f, ts) {
+    if (!f.c || !f.c.length) return '';
+    const o = origens(f);
+    if (!o.length) { const k = f.c[0][0] === 'a' ? 'daj' : 'didoc'; return `<p class="origem"><b>Íntegra:</b> <a href="${esc(INTRA[k].url)}" target="_blank" rel="noopener">página ${esc(INTRA[k].nome)} ↗</a> <span class="meta">(intranet, exige login)</span></p>`; }
+    // se a palavra pesquisada só consta do parecer, mostra o texto dele para explicar o resultado
+    const mostra = ts && ts.length && !casa(faqPub[D.faq.indexOf(f)], ts);
+    return `<p class="origem"><b>Íntegra (intranet):</b> ${o.map(x => linkIntra(x, ts)).join(' · ')}</p>${mostra ? o.filter(x => ts.some(a => casa(norm(x.txt), [a]))).map(x => `<p class="meta">${esc(nomeIntra(x))}: ${realca(x.txt, ts)}</p>`).join('') : ''}`;
+  }
+
   // Lê o que foi copiado da página da intranet (HTML com tabelas; na falta, texto separado por tabulação).
   function interpretaColagem(html, texto, fontePref) {
     const out = [];
@@ -356,8 +384,8 @@
     const intra = lerIntra();
     const lista = [];
     D.faq.forEach((f, i) => lista.push({ tipo: 'pub', i, titulo: f.p, txt: f.r, base: f.base, fonte: f.fonte, ass: assuntosDe([f.tema, f.p, f.r, f.base].join(' '), f.tema) }));
-    intra.itens.forEach(x => lista.push({ tipo: 'intra', titulo: (x.fonte === 'daj' ? 'Ementa DAJ ' : 'Parecer DIDOC ') + x.num, txt: x.txt, link: x.link, fonte: INTRA[x.fonte] ? INTRA[x.fonte].nome : x.fonte, ass: assuntosDe(x.txt) }));
-    lista.forEach(x => x.n = norm([x.titulo, x.txt, x.base, x.fonte].join(' ')));
+    ligaIntra();
+    lista.forEach(x => x.n = norm(x.fonte) + ' ' + faqNorm[x.i]);
     const porAss = {};
     lista.forEach((x, k) => x.ass.forEach(a => (porAss[a] = porAss[a] || []).push(k)));
     const nomes = Object.keys(porAss).sort((a, b) => a === 'Outros assuntos' ? 1 : b === 'Outros assuntos' ? -1 : a.localeCompare(b, 'pt'));
@@ -366,13 +394,14 @@
     app.innerHTML = `
       <h1>Entendimentos</h1>
       <p class="sub">Pareceres, ementas, despachos e orientações da CGCSP/PF organizados por assunto, em ordem alfabética. Um mesmo entendimento aparece em todos os assuntos de que trata.</p>
+      <p class="links-intra"><b>Íntegra na intranet (login da PF):</b> ${Object.keys(INTRA).map(k => `<a class="btn" href="${esc(INTRA[k].url)}" target="_blank" rel="noopener">${esc(INTRA[k].nome)} ↗</a>`).join(' ')}</p>
       <div class="campo"><input id="qe" type="search" placeholder="Consulta rápida: palavra, sigla ou número…" aria-label="Pesquisar entendimentos"></div>
       <nav class="letras" id="letras" aria-label="Assuntos"></nav>
       <div id="le"></div>
-      <details class="intra cartao" id="pIntra" ${intra.itens.length ? '' : 'open'}>
-        <summary><b>Servidores da PF:</b> lista completa da intranet ${intra.itens.length ? `<span class="tag">${intra.itens.length} itens · ${esc(dt)}</span>` : '<span class="tag">não importada</span>'}</summary>
+      <details class="intra cartao" id="pIntra">
+        <summary><b>Servidores da PF (opcional):</b> mostrar o número e o link do parecer em cada resposta ${intra.itens.length ? `<span class="tag">${intra.itens.length} itens · ${esc(dt)}</span>` : '<span class="tag">não importada</span>'}</summary>
         <div class="corpo">
-          <p>A íntegra dos pareceres e ementas continua apenas na intranet. Para incluir aqui a lista atualizada, sem precisar de nova versão do aplicativo:</p>
+          <p>Depois de colar a lista da intranet, cada resposta passa a trazer o número e o link direto do parecer ou da ementa que a originou, e a pesquisa também aceita o número. A íntegra continua apenas na intranet. Repita quando houver novos pareceres:</p>
           <ol>
             <li>Abra a página (é preciso estar conectado à intranet com seu login):
               ${Object.keys(INTRA).map(k => `<a class="btn" data-f="${k}" href="${esc(INTRA[k].url)}" target="_blank" rel="noopener">${esc(INTRA[k].nome)} ↗</a>`).join(' ')}</li>
@@ -407,25 +436,29 @@
     const qe = app.querySelector('#qe');
     const itemHtml = (x, ts) => {
       const hl = s => ts ? realca(s, ts) : esc(s);
-      return `<details class="faq ${x.tipo}"><summary>${hl(x.titulo)}</summary><div class="corpo">
-        ${x.tipo === 'intra' ? `<p>${hl(x.txt)}</p><p class="meta"><span class="tag">intranet · salvo neste aparelho</span> ${x.link ? `<a class="btn" href="${esc(x.link)}" target="_blank" rel="noopener">Abrir na intranet ↗</a>` : `<a class="btn" href="${esc((INTRA[x.fonte === 'Ementas DAJ' ? 'daj' : 'didoc'] || INTRA.didoc).url)}" target="_blank" rel="noopener">Abrir página da intranet ↗</a>`}</p>`
-          : `<p>${hl(x.txt)}</p><p class="meta">${x.base && x.base !== '—' ? `<b>Base:</b> ${esc(x.base)} · ` : ''}${esc(x.fonte)}</p>
-             <div>${D.faq[x.i].procs.map(pp => `<button class="tag lnk" data-proc="${pp}">${esc(semCol(D.procs[pp]))}</button>`).join('')}</div>`}
+      return `<details class="faq"><summary>${hl(x.titulo)}</summary><div class="corpo">
+        <p>${hl(x.txt)}</p><p class="meta">${x.base && x.base !== '—' ? `<b>Base:</b> ${esc(x.base)} · ` : ''}${esc(x.fonte)}</p>
+        ${origemHtml(D.faq[x.i], ts)}
+        <div>${D.faq[x.i].procs.map(pp => `<button class="tag lnk" data-proc="${pp}">${esc(semCol(D.procs[pp]))}</button>`).join('')}</div>
         <p class="meta">Assuntos: ${x.ass.map(a => `<button class="tag lnk" data-ass="${esc(a)}">${esc(a)}</button>`).join('')}</p>
       </div></details>`;
     };
+    // pareceres importados que ainda não têm pergunta no app: uma única lista simples, no fim
+    const sobraHtml = (l, ts) => l.map(x => `<p class="linha-intra">${linkIntra(x, ts)} — ${ts ? realca(x.txt, ts) : esc(x.txt)}</p>`).join('');
     const roda = () => {
       const ts = termos(qe.value); const le = app.querySelector('#le'); const letras = app.querySelector('#letras');
       if (ts.length) {
         letras.innerHTML = '';
         const r = lista.map((x, k) => k).filter(k => casa(lista[k].n, ts));
-        le.innerHTML = r.length ? `<p class="contagem">${r.length} entendimento(s)</p>` + r.map(k => itemHtml(lista[k], ts)).join('') : '<div class="vazio">Nada encontrado. Tente parte da palavra ou outro termo.</div>';
+        const rs = intraSobra.filter(x => casa(norm(nomeIntra(x) + ' ' + x.txt), ts));
+        le.innerHTML = r.length || rs.length ? `<p class="contagem">${r.length} entendimento(s)</p>` + r.map(k => itemHtml(lista[k], ts)).join('') + (rs.length ? `<h2>Somente na intranet (${rs.length})</h2><div class="cartao">${sobraHtml(rs, ts)}</div>` : '') : '<div class="vazio">Nada encontrado. Tente parte da palavra ou outro termo.</div>';
       } else {
         const ini = [...new Set(nomes.map(n => norm(n[0]).toUpperCase()))];
         letras.innerHTML = ini.map(l => `<a href="#" data-l="${esc(l)}">${esc(l)}</a>`).join('');
         le.innerHTML = nomes.map(a => `<details class="assunto" data-a="${esc(a)}" data-l="${esc(norm(a[0]).toUpperCase())}" ${a === sel ? 'open' : ''}>
-          <summary>${esc(a)} <span class="tag">${porAss[a].length}</span></summary><div class="corpo-ass"></div></details>`).join('');
-        le.querySelectorAll('details.assunto').forEach(d => {
+          <summary>${esc(a)} <span class="tag">${porAss[a].length}</span></summary><div class="corpo-ass"></div></details>`).join('')
+          + (intraSobra.length ? `<details class="assunto sobra"><summary>Somente na intranet, sem pergunta neste app <span class="tag">${intraSobra.length}</span></summary><div class="corpo-ass">${sobraHtml(intraSobra)}</div></details>` : '');
+        le.querySelectorAll('details.assunto:not(.sobra)').forEach(d => {
           const enche = () => { const c = d.querySelector('.corpo-ass'); if (!c.innerHTML) { c.innerHTML = porAss[d.dataset.a].map(k => itemHtml(lista[k])).join(''); liga(c); } };
           d.addEventListener('toggle', () => { if (d.open) enche(); });
           if (d.open) { enche(); setTimeout(() => d.scrollIntoView(), 0); }
@@ -475,11 +508,12 @@
   }
 
   // ---------- instalação / offline ----------
-  document.getElementById('versao').textContent = 'Base: ' + (D.versao || '').replace(/[()]/g, '') + ' · Aplicativo v1.9.1';
+  document.getElementById('versao').textContent = 'Base: ' + (D.versao || '').replace(/[()]/g, '') + ' · Aplicativo v1.9.2';
   let evInst = null; const bI = document.getElementById('btnInstalar');
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); evInst = e; bI.hidden = false; });
   bI.onclick = () => { if (evInst) { evInst.prompt(); evInst = null; bI.hidden = true; } };
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
 
+  ligaIntra();
   rota();
 })();

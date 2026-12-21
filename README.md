@@ -12,7 +12,7 @@ Página estática (HTML + JavaScript), sem servidor, sem cadastro e sem coleta d
 ## Entendimentos e lista da intranet
 A aba **Entendimentos** organiza pareceres, ementas, despachos e orientações por assunto, em ordem alfabética (o mesmo entendimento aparece em todos os assuntos de que trata).
 
-Servidores da Polícia Federal podem incluir a lista completa da intranet sem nova publicação do aplicativo: o botão abre a página da intranet (com o login do próprio servidor); copia-se a página (Ctrl+A, Ctrl+C) e cola-se no quadro do aplicativo. A lista fica guardada apenas no navegador de quem a importou; nada é enviado a servidores nem publicado neste repositório.
+No topo da aba há links para as páginas da intranet. Opcionalmente, servidores da Polícia Federal podem colar a lista da intranet para que cada resposta mostre o número e o link direto do parecer ou da ementa de origem: o botão abre a página da intranet (com o login do próprio servidor); copia-se a página (Ctrl+A, Ctrl+C) e cola-se no quadro do aplicativo. A lista fica guardada apenas no navegador de quem a importou; nada é enviado a servidores nem publicado neste repositório.
 
 ## Atualizar a base
 1. Gerar `data.js` a partir da planilha oficial do checklist (script de exportação mantido pela unidade responsável).

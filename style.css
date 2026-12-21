@@ -88,7 +88,10 @@ details.assunto>summary{cursor:pointer;padding:11px 14px;font-weight:700;color:v
 details.assunto>summary::-webkit-details-marker{display:none}
 details.assunto[open]>summary{border-bottom:1px solid var(--borda)}
 .corpo-ass{padding:8px 10px 2px}
-details.faq.intra{border-left:4px solid var(--laranja)}
+.origem{margin:.5em 0;font-size:.92rem}
+.links-intra{margin:0 0 12px}
+.links-intra .btn{margin:4px 4px 0 0}
+.linha-intra{margin:0 0 8px;font-size:.92rem}
 .intra{margin-top:22px}
 .intra summary{cursor:pointer}
 .intra ol{padding-left:1.2em}
