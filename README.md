@@ -14,9 +14,12 @@ A aba **Entendimentos** organiza pareceres, ementas, despachos e orientações p
 
 No topo da aba há links para as páginas da intranet. Opcionalmente, servidores da Polícia Federal podem colar a lista da intranet para que cada resposta mostre o número e o link direto do parecer ou da ementa de origem: o botão abre a página da intranet (com o login do próprio servidor); copia-se a página (Ctrl+A, Ctrl+C) e cola-se no quadro do aplicativo. A lista fica guardada apenas no navegador de quem a importou; nada é enviado a servidores nem publicado neste repositório.
 
+## Situação e observações
+Cada item do checklist aceita situação e observação, que ficam guardadas apenas no navegador de quem as escreveu e saem na impressão e na cópia.
+
 ## Atualizar a base
-1. Gerar `data.js` a partir da planilha oficial do checklist (script de exportação mantido pela unidade responsável).
-2. Alterar `VERSAO` em `sw.js`, para que os aparelhos baixem a nova versão.
+1. Gerar `data.js` a partir dos arquivos-fonte mantidos pela unidade responsável (o mesmo script troca `VERSAO` em `sw.js`, para que os aparelhos baixem a nova versão).
+2. Em alteração manual, mudar `VERSAO` em `sw.js`.
 3. Publicar (GitHub Pages: Settings › Pages › Deploy from branch › `main` / raiz).
 
 ## Aviso

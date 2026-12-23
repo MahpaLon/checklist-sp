@@ -76,8 +76,26 @@
   const gloNorm = D.glossario.map(g => norm(g.join(' ')));
 
   // ---------- estado ----------
-  const marcados = (() => { try { return JSON.parse(localStorage.getItem('cl-marcados') || '{}'); } catch (e) { return {}; } })();
-  const salvaMarcados = () => { try { localStorage.setItem('cl-marcados', JSON.stringify(marcados)); } catch (e) { } };
+  // Situação e observações: só neste aparelho. A chave é o texto do item (não a posição), para que uma atualização
+  // da base não leve a anotação para outro item. notas[checklist][item] = { s: situação, o: observação }
+  const SITS = ['Não analisado', 'Conforme', 'Em andamento', 'Pendente', 'Não aplicável'];
+  const FEITO = s => s === 'Conforme' || s === 'Não aplicável';
+  const chaveLista = (t, p, v) => [D.tipos[t], D.procs[p], D.vis[v]].join('|');
+  const chaveItem = i => [D.itens[i][0], D.itens[i][1], D.itens[i][2]].join('|');
+  const notas = (() => {
+    try {
+      const n = JSON.parse(localStorage.getItem('cl-notas') || 'null');
+      if (n) return n;
+      // primeira abertura da 2.0.0: aproveita as marcações da versão anterior
+      const m = JSON.parse(localStorage.getItem('cl-marcados') || '{}'), r = {};
+      Object.keys(m).forEach(k => {
+        const [t, p, v] = k.split('.').map(Number);
+        Object.keys(m[k]).forEach(i => { if (m[k][i] && (D.combos[k] || []).includes(+i)) (r[chaveLista(t, p, v)] = r[chaveLista(t, p, v)] || {})[chaveItem(i)] = { s: 'Conforme' }; });
+      });
+      return r;
+    } catch (e) { return {}; }
+  })();
+  const salvaNotas = () => { try { localStorage.setItem('cl-notas', JSON.stringify(notas)); return true; } catch (e) { alertaCurto('Não foi possível salvar neste navegador.'); return false; } };
 
   // ---------- rotas ----------
   function rota() {
@@ -92,6 +110,7 @@
       case 'entendimentos': return telaEntend(decodeURIComponent(resto[0] || ''));
       case 'normas': return telaNormas();
       case 'glossario': return telaGlossario();
+      case 'historico': return telaHistorico();
       default: return telaInicio();
     }
   }
@@ -113,7 +132,13 @@
         <section class="grupo-guia"><h2>${esc(g)}</h2><div class="grade">
           ${grupos[g].map(x => `<button class="card-guia" data-t="${x.t}" data-p="${x.p}" data-v="${x.v}">${esc(x.n)}<small>${esc(semCol(D.procs[x.p]))} · ${esc(D.vis[x.v])}</small></button>`).join('')}
         </div></section>`).join('')}
-      <p><a class="btn" href="#/checklist">Escolher tipo e procedimento manualmente →</a></p>`;
+      <p><a class="btn" href="#/checklist">Escolher tipo e procedimento manualmente →</a></p>
+      <details class="cartao" id="offAjuda"><summary><b>Usar sem internet</b> <span class="tag" data-off></span></summary>
+        <p>Abra o aplicativo uma vez com internet neste aparelho. Depois ele funciona sem conexão, exceto os textos oficiais e os pareceres da intranet. Quando houver internet, as atualizações são baixadas sozinhas e aparecem na abertura seguinte.</p>
+        <p>Para uso em campo, instale o aplicativo:</p>
+        <ul><li><b>Android e computador (Chrome ou Edge):</b> botão “Instalar” no topo ou menu do navegador › “Instalar aplicativo”.</li>
+        <li><b>iPhone e iPad (Safari):</b> Compartilhar › “Adicionar à Tela de Início”. Sem instalar, o aparelho pode apagar os dados após alguns dias sem uso.</li></ul></details>`;
+    mostraOff();
     app.querySelector('#fBusca').onsubmit = e => { e.preventDefault(); ir('#/buscar/' + encodeURIComponent(app.querySelector('#qIni').value)); };
     app.querySelectorAll('.card-guia').forEach(b => b.onclick = () => ir(`#/checklist/${b.dataset.t}/${b.dataset.p}/${b.dataset.v}`));
   }
@@ -152,34 +177,59 @@
     }
     const chave = `${t}.${p}.${v}`;
     const lista = D.combos[chave] || [];
-    const mk = marcados[chave] = marcados[chave] || {};
+    const cl = chaveLista(t, p, v), nt = notas[cl] || {};
+    const nota = i => nt[chaveItem(i)] || {};
+    const grava = (i, campo, val) => {
+      const k = chaveItem(i), x = nt[k] = Object.assign({}, nt[k], { [campo]: val });
+      if (!x.s || x.s === SITS[0]) delete x.s;
+      if (!x.o) delete x.o;
+      if (!x.s && !x.o) delete nt[k];
+      if (Object.keys(nt).length) notas[cl] = nt; else delete notas[cl];
+      salvaNotas();
+    };
+    // anotações cujo item mudou de texto ou saiu da lista em uma atualização
+    const atuais = new Set(lista.map(chaveItem)), soltas = Object.keys(nt).filter(k => !atuais.has(k));
     res.innerHTML = `
       <div class="impr-cab"><h2>${esc(semCol(D.tipos[t]))} — ${esc(semCol(D.procs[p]))} (${esc(D.vis[v])})</h2></div>
       <div class="barra"><span class="contagem">${lista.length} item(ns) · <span id="feitos"></span></span>
         <span class="nao-imprimir">
-          <button class="btn" id="bLimpa">Desmarcar</button>
+          <button class="btn" id="bLimpa">Limpar</button>
           <button class="btn" id="bCopia">Copiar</button>
           <button class="btn" id="bLink">Link</button>
           <button class="btn" id="bImp">Imprimir</button></span></div>
       <ol class="itens">${lista.map((i, n) => { const it = D.itens[i]; return `
-        <li class="item ${mk[i] ? 'feito' : ''}" data-i="${i}">
-          <input type="checkbox" id="c${n}" ${mk[i] ? 'checked' : ''} aria-label="Marcar item">
+        <li class="item ${FEITO(nota(i).s) ? 'feito' : ''}" data-i="${i}">
+          <input type="checkbox" id="c${n}" ${nota(i).s === 'Conforme' ? 'checked' : ''} aria-label="Marcar como conforme">
           <span class="fase">${esc(it[0])}</span>
           <label class="txt" for="c${n}">${esc(it[1])}${it[2] ? ` — <span class="val">${esc(it[2])}</span>` : ''}</label>
           <span class="meta">${it[3] ? `<b>Responsável:</b> ${esc(it[3])} · ` : ''}<span class="ref">${esc(it[4])}</span></span>
+          <div class="nota">
+            <select class="sit" aria-label="Situação do item">${SITS.map(s => `<option ${s === (nota(i).s || SITS[0]) ? 'selected' : ''}>${s}</option>`).join('')}</select>
+            <button class="btn-obs" ${nota(i).o ? 'hidden' : ''}>+ Observação</button>
+            <textarea class="obs" rows="2" placeholder="Observação" aria-label="Observação do item" ${nota(i).o ? '' : 'hidden'}>${esc(nota(i).o)}</textarea>
+            <p class="obs-impr"></p>
+          </div>
         </li>`; }).join('')}</ol>
+      ${soltas.length ? `<div class="aviso" id="soltas"><b>Anotações de itens que mudaram em uma atualização.</b> Confira a lista atual antes de apagar.
+        ${soltas.map((k, n) => { const c = k.split('|'); return `<p>${esc(c[0])}: ${esc(c[1])}${c[2] ? ' — ' + esc(c[2]) : ''}<br><b>${esc(nt[k].s || SITS[0])}</b>${nt[k].o ? ' · ' + esc(nt[k].o) : ''} <button class="btn-obs nao-imprimir" data-solta="${n}">Apagar</button></p>`; }).join('')}</div>` : ''}
       ${faqBloco(p)}
-      <p class="aviso">As marcações ficam salvas apenas neste aparelho. As referências indicam o dispositivo principal de cada item.</p>`;
-    const atualiza = () => { const n = Object.values(mk).filter(Boolean).length; res.querySelector('#feitos').textContent = `${n} marcado(s)`; };
-    atualiza();
-    res.querySelectorAll('.item input').forEach(cb => cb.onchange = () => {
-      const li = cb.closest('.item'); const i = li.dataset.i; mk[i] = cb.checked; li.classList.toggle('feito', cb.checked); salvaMarcados(); atualiza();
+      <p class="aviso">Situação e observações ficam salvas apenas neste navegador e não são enviadas a ninguém. Em computador compartilhado, use Limpar ao terminar. As referências indicam o dispositivo principal de cada item.</p>`;
+    const atualiza = () => { const c = {}; lista.forEach(i => { const s = nota(i).s; if (s) c[s] = (c[s] || 0) + 1; }); res.querySelector('#feitos').textContent = SITS.slice(1).filter(s => c[s]).map(s => `${c[s]} ${s.toLowerCase()}`).join(' · ') || 'nenhum analisado'; };
+    res.querySelectorAll('.item').forEach(li => {
+      const i = +li.dataset.i, cb = li.querySelector('input'), se = li.querySelector('.sit'), ob = li.querySelector('.obs'), bt = li.querySelector('.btn-obs'), im = li.querySelector('.obs-impr');
+      const mostra = () => { const s = nota(i).s || SITS[0]; cb.checked = s === 'Conforme'; se.value = s; li.classList.toggle('feito', FEITO(s)); im.textContent = nota(i).s || nota(i).o ? `Situação: ${s}${nota(i).o ? ' · Observação: ' + nota(i).o : ''}` : ''; atualiza(); };
+      cb.onchange = () => { grava(i, 's', cb.checked ? 'Conforme' : ''); mostra(); };
+      se.onchange = () => { grava(i, 's', se.value); mostra(); };
+      bt.onclick = () => { bt.hidden = true; ob.hidden = false; ob.focus(); };
+      ob.oninput = () => { grava(i, 'o', ob.value.trim()); mostra(); };
+      ob.onblur = () => { if (!ob.value.trim()) { ob.hidden = true; bt.hidden = false; } };
+      mostra();
     });
-    res.querySelector('#bLimpa').onclick = () => { marcados[chave] = {}; salvaMarcados(); rota(); };
-    res.querySelector('#bImp').onclick = () => { res.querySelectorAll('details').forEach(d => d.open = true); window.print(); };
+    res.querySelectorAll('[data-solta]').forEach(b => b.onclick = () => { delete nt[soltas[+b.dataset.solta]]; if (!Object.keys(nt).length) delete notas[cl]; salvaNotas(); rota(); });
+    res.querySelector('#bLimpa').onclick = () => { if (Object.values(nt).some(x => x.o) && !confirm('Apagar a situação e as observações deste checklist?')) return; delete notas[cl]; salvaNotas(); rota(); };    res.querySelector('#bImp').onclick = () => { res.querySelectorAll('details').forEach(d => d.open = true); window.print(); };
     res.querySelector('#bLink').onclick = () => copiar(location.href, 'Link copiado.');
     res.querySelector('#bCopia').onclick = () => {
-      const txt = `${semCol(D.tipos[t])} — ${semCol(D.procs[p])} (${D.vis[v]})\n\n` + lista.map((i, n) => { const it = D.itens[i]; return `${mk[i] ? '[x]' : '[ ]'} ${n + 1}. ${it[0]}: ${it[1]}${it[2] ? ' — ' + it[2] : ''} (${it[4]})`; }).join('\n');
+      const txt = `${semCol(D.tipos[t])} — ${semCol(D.procs[p])} (${D.vis[v]})\n\n` + lista.map((i, n) => { const it = D.itens[i]; return `${FEITO(nota(i).s) ? '[x]' : '[ ]'} ${n + 1}. ${it[0]}: ${it[1]}${it[2] ? ' — ' + it[2] : ''} (${it[4]})${nota(i).s ? '\n    Situação: ' + nota(i).s : ''}${nota(i).o ? '\n    Observação: ' + nota(i).o : ''}`; }).join('\n');
       copiar(txt, 'Checklist copiado.');
     };
     ligaTags(res);
@@ -467,6 +517,13 @@
     qg.oninput = roda; roda();
   }
 
+  function telaHistorico() {
+    app.innerHTML = `<h1>Histórico de versões</h1>
+      <p class="sub">Até a versão 1.9.2, o conteúdo era mantido em planilha. A partir da 2.0.0, somente neste aplicativo.</p>
+      ${D.hist.slice().reverse().map(h => `<div class="norma"><h3>${esc(h[0])} · ${esc(h[2])}</h3><div class="meta">${esc(h[1])}</div>
+        <p style="margin:.3em 0">${esc(h[3])}</p>${h[4] ? `<div class="meta"><b>Normas:</b> ${esc(h[4])}</div>` : ''}</div>`).join('')}`;
+  }
+
   function copiar(txt, msg) {
     const ok = () => alertaCurto(msg);
     if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(txt).then(ok, () => fallback());
@@ -480,11 +537,20 @@
   }
 
   // ---------- instalação / offline ----------
-  document.getElementById('versao').textContent = 'Base: ' + (D.versao || '').replace(/[()]/g, '') + ' · Aplicativo v1.9.2';
-  let evInst = null; const bI = document.getElementById('btnInstalar');
+  document.getElementById('versao').innerHTML = `${esc((D.versao || '').replace(/[()]/g, '').replace(' | ', ' · '))} · <a href="#/historico">Histórico de versões</a> · <span data-off></span>`;
+  // só afirma "disponível" depois de conferir que os arquivos desta versão estão guardados no aparelho
+  let offTxt = 'verificando uso sem internet…';
+  function mostraOff() { document.querySelectorAll('[data-off]').forEach(x => x.textContent = offTxt); }
+  mostraOff();
+  async function confereOff() {
+    let ok = false;
+    try { if ('serviceWorker' in navigator && window.caches) ok = !!(await caches.match('data.js')) && !!(await caches.match('app.js')) && !!(await navigator.serviceWorker.getRegistration()); } catch (e) { }
+    offTxt = ok ? '✓ disponível sem internet neste aparelho' : 'ainda não disponível sem internet'; mostraOff();
+  }  let evInst = null; const bI = document.getElementById('btnInstalar');
   window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); evInst = e; bI.hidden = false; });
   bI.onclick = () => { if (evInst) { evInst.prompt(); evInst = null; bI.hidden = true; } };
-  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => { });
+  if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready).then(confereOff, confereOff);
+  setTimeout(confereOff, 3000);
 
   ligaIntra();
   rota();
