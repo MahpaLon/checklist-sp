@@ -281,36 +281,8 @@
   };
   const INTRA_BASE = 'https://pfgovbr.sharepoint.com';
   const CHAVE_INTRA = 'pareceres-intranet';
-  const ASSUNTOS = [
-    ['Alteração de atos e quadro societário', /socio|societari|contrato social|alteracao de atos|capital social|filial|razao social|cnpj/],
-    ['Análise e gerenciamento de riscos', /gerenciamento de risco|analise de risco|analise e gerenciamento/],
-    ['Área pública e projetos de segurança', /area publica|via publica|logradouro|projeto de seguranca/],
-    ['Armas, munições e CRAF', /\barma|muni[cç]|craf|calibre|armamento|recarga/],
-    ['Autorização, renovação e revisão', /autoriza|renova|revisao de autoriza|funcionamento|alvara|cancelamento a pedido|encerramento/],
-    ['Cães', /\bcaes?\b|cinotec|k9/],
-    ['Carteira Nacional de Vigilante (CNV)', /\bcnv\b|carteira nacional de vigilante|carteira de vigilante/],
-    ['Clandestinidade e atividade irregular', /clandestin|irregular|sem autoriza/],
-    ['Coletes e armas de menor potencial ofensivo', /colete|balistic|ampo|menor potencial|espargidor|arma de choque|incapacitante/],
-    ['Comunicação de ocorrências e extravios', /ocorrencia|extravi|roubo|furto|sinistro/],
-    ['Contratação, licitação e tomadores do serviço', /licita|contratante|tomador|terceiriz|condominio|porteiro|vigia\b|controlador de acesso/],
-    ['Cursos, escolas e instrutores', /curso|escola de formacao|formacao|reciclagem|atualizacao|extensao|instrutor|matricula|disciplina|carga horaria/],
-    ['Escolta armada', /escolta/],
-    ['Eventos', /evento|espetaculo|show/],
-    ['Fiscalização e vistorias', /fiscaliza|vistoria|inspecao|diligencia/],
-    ['Gestor de segurança', /gestor/],
-    ['Instituições financeiras e plano de segurança', /banc|agencia|instituicao financeira|cooperativa de credito|plano de seguranca|correspondente|lotérica|loterica|caixa eletronico/],
-    ['Medidas judiciais e responsabilidade', /judicial|mandado de seguranca|liminar|dano moral|\bagu\b|acao civil|responsabilidade civil/],
-    ['Monitoramento e sistemas eletrônicos', /monitora|alarme|cftv|camera|eletronic|rastre/],
-    ['Penalidades e processo punitivo', /multa|penalidade|infra[cç]|auto de constat|punitiv|advertencia|dosimetria|cancelamento punitivo|interdi/],
-    ['Prazos, recursos e procedimento', /recurso|prazo|prescri|decaden|intima|notifica|defesa|nulidade|processo administrativo/],
-    ['Profissionais: requisitos e registro', /vigilante|requisito|antecedente|escolaridade|psicolog|saude|idade minima|cbo|profissional/],
-    ['Segurança pessoal', /seguranca pessoal/],
-    ['Serviço orgânico', /organic|seguranca propria/],
-    ['Taxas', /\btaxa|\bgru\b|recolhimento/],
-    ['Transporte de valores e veículos especiais', /transporte de valores|transporte de numerario|carro.forte|veiculo especial|blindad/],
-    ['Uniforme', /uniforme|fardamento/]
-  ];
-  const assuntosDe = (txt, fb) => { const n = norm(txt); const a = ASSUNTOS.filter(x => x[1].test(n)).map(x => x[0]); return a.length ? a : [fb || 'Outros assuntos']; };
+  // O assunto de cada entendimento é definido na leitura (coluna assuntos do faq.tsv, campo a de data.js), nunca por palavra-chave.
+  const assuntosDe = f => f.a && f.a.length ? f.a : [f.tema || 'Outros assuntos'];
   const lerIntra = () => { try { const o = JSON.parse(localStorage.getItem(CHAVE_INTRA) || 'null'); return o && Array.isArray(o.itens) ? o : { atualizado: null, itens: [] }; } catch (e) { return { atualizado: null, itens: [] }; } };
   const gravaIntra = o => { try { localStorage.setItem(CHAVE_INTRA, JSON.stringify(o)); return true; } catch (e) { return false; } };
   const absUrl = h => { if (!h) return ''; try { const u = new URL(h, INTRA_BASE); return /^https:$/.test(u.protocol) ? u.href : ''; } catch (e) { return ''; } };
@@ -383,7 +355,7 @@
   function telaEntend(sel) {
     const intra = lerIntra();
     const lista = [];
-    D.faq.forEach((f, i) => lista.push({ tipo: 'pub', i, titulo: f.p, txt: f.r, base: f.base, fonte: f.fonte, ass: assuntosDe([f.tema, f.p, f.r, f.base].join(' '), f.tema) }));
+    D.faq.forEach((f, i) => lista.push({ tipo: 'pub', i, titulo: f.p, txt: f.r, base: f.base, fonte: f.fonte, ass: assuntosDe(f) }));
     ligaIntra();
     lista.forEach(x => x.n = norm(x.fonte) + ' ' + faqNorm[x.i]);
     const porAss = {};
@@ -393,7 +365,7 @@
 
     app.innerHTML = `
       <h1>Entendimentos</h1>
-      <p class="sub">Pareceres, ementas, despachos e orientações da CGCSP/PF organizados por assunto, em ordem alfabética. Um mesmo entendimento aparece em todos os assuntos de que trata.</p>
+      <p class="sub">Pareceres, ementas, despachos e orientações da CGCSP/PF organizados por assunto, em ordem alfabética. O que trata de dois assuntos aparece nos dois.</p>
       <p class="links-intra"><b>Íntegra na intranet (login da PF):</b> ${Object.keys(INTRA).map(k => `<a class="btn" href="${esc(INTRA[k].url)}" target="_blank" rel="noopener">${esc(INTRA[k].nome)} ↗</a>`).join(' ')}</p>
       <div class="campo"><input id="qe" type="search" placeholder="Consulta rápida: palavra, sigla ou número…" aria-label="Pesquisar entendimentos"></div>
       <nav class="letras" id="letras" aria-label="Assuntos"></nav>
