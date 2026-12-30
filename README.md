@@ -14,6 +14,9 @@ A aba **Entendimentos** organiza pareceres, ementas, despachos e orientações p
 
 No topo da aba há links para as páginas da intranet. Opcionalmente, servidores da Polícia Federal podem colar a lista da intranet para que cada resposta mostre o número e o link direto do parecer ou da ementa de origem: o botão abre a página da intranet (com o login do próprio servidor); copia-se a página (Ctrl+A, Ctrl+C) e cola-se no quadro do aplicativo. A lista fica guardada apenas no navegador de quem a importou; nada é enviado a servidores nem publicado neste repositório.
 
+## Consultar com IA
+O aplicativo não se conecta a nenhuma IA. Na aba **Consultar IA** descreve-se a situação; o app separa, por palavras-chave, os trechos da base ligados a ela e monta um pedido para copiar na IA escolhida. A resposta pode ser colada de volta, salva e impressa. Consultas ficam apenas no navegador. A lista importada da intranet nunca entra no pedido. CPF, CNPJ, e-mail, telefone e placa são ocultados automaticamente; nomes, não.
+
 ## Situação e observações
 Cada item do checklist aceita situação e observação, que ficam guardadas apenas no navegador de quem as escreveu e saem na impressão e na cópia.
 
